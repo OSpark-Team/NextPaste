@@ -232,24 +232,7 @@ import { scanBarcode, scanCore } from '@kit.ScanKit';
 
       const uri = photoSelectResult.photoUris[0];
 
-      // 读取图片文件
-      const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
-      const stat = fileIo.statSync(file.fd);
-      const fileSize = stat.size;
-
-      const fileSizeKB = fileSize / 1024;
-      const fileSizeMB = fileSizeKB / 1024;
-
-
-
-      // 创建 ImageSource 并转换为 PixelMap
-      const imageSourceApi = image.createImageSource(file.fd);
-      const pixelMap = await imageSourceApi.createPixelMap();
-      fileIo.closeSync(file);
-
-      // V1.1 二进制协议：直接传输 PNG 二进制数据（无需 Base64 编码）
-      this.viewModel.addLog(LogLevel.INFO, '正在编码图片...');
-      const pngData = await this.encodeImageToArrayBuffer(pixelMap);
+      const pngData: ArrayBuffer = await this.readImageAsPng(uri);
 
       // 发送图片（二进制帧）
       const sent = await this.controller.getWebSocketManager().sendImage(pngData);
@@ -277,20 +260,43 @@ import { scanBarcode, scanCore } from '@kit.ScanKit';
     }
   }
 
+  private async readImageAsPng(uri: string): Promise<ArrayBuffer> {
+    const file: fileIo.File = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
+    try {
+      const source: image.ImageSource = image.createImageSource(file.fd);
+      try {
+        const pixelMap: image.PixelMap = await source.createPixelMap();
+        try {
+          this.viewModel.addLog(LogLevel.INFO, '正在编码图片...');
+          return await this.encodeImageToArrayBuffer(pixelMap);
+        } finally {
+          await pixelMap.release();
+        }
+      } finally {
+        await source.release();
+      }
+    } finally {
+      await fileIo.close(file);
+    }
+  }
+
   /**
    * 编码图片为 ArrayBuffer（V1.1 二进制协议）
    * @param pixelMap PixelMap 对象
    * @returns PNG 格式的 ArrayBuffer
    */
   private async encodeImageToArrayBuffer(pixelMap: image.PixelMap): Promise<ArrayBuffer> {
-    const imagePackerApi = image.createImagePacker();
+    const imagePackerApi: image.ImagePacker = image.createImagePacker();
     const packOpts: image.PackingOption = {
       format: 'image/png',
       quality: 100
     };
 
-    // 直接返回 ArrayBuffer，无需 Base64 编码
-    return await imagePackerApi.packToData(pixelMap, packOpts);
+    try {
+      return await imagePackerApi.packToData(pixelMap, packOpts);
+    } finally {
+      await imagePackerApi.release();
+    }
   }
 
   /**
